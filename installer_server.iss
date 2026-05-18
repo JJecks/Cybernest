@@ -21,7 +21,6 @@ Name: "startupicon"; Description: "Start CyberNest Server when Windows starts"; 
 [Files]
 Source: "dist\CyberNest_Server.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\staticfiles\*"; DestDir: "{app}\staticfiles"; Flags: ignoreversion recursesubdirs
-Source: "dist\db.sqlite3"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\CyberNest Server"; Filename: "{app}\CyberNest_Server.exe"
