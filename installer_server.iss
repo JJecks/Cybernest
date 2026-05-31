@@ -6,7 +6,6 @@ DefaultDirName={autopf}\CyberNest Server
 DefaultGroupName=CyberNest
 OutputDir=installers
 OutputBaseFilename=CyberNest_Server_Setup
-SetupIconFile=
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -20,7 +19,7 @@ Name: "startupicon"; Description: "Start CyberNest Server when Windows starts"; 
 
 [Files]
 Source: "dist\CyberNest_Server.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\staticfiles\*"; DestDir: "{app}\staticfiles"; Flags: ignoreversion recursesubdirs
+Source: "dist\staticfiles\*"; DestDir: "{app}\staticfiles"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\CyberNest Server"; Filename: "{app}\CyberNest_Server.exe"
