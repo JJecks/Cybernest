@@ -7,21 +7,34 @@ import ctypes
 import ctypes.wintypes
 import subprocess
 import json
+import threading
+import sys
 from datetime import datetime, timezone
 
 # ── CONFIG ───────────────────────────────────────────────────────────────────
-SERVER_URL = "http://192.168.1.5:8000/api"
+SERVER_URL = "http://127.0.0.1:8000/api"
 POLL_INTERVAL = 5
 BROWSER_SYNC_INTERVAL = 60
 PRINT_SYNC_INTERVAL = 30
 HEARTBEAT_INTERVAL = 15
-CONFIG_FILE = "agent_config.json"
+CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(
+    sys.executable if getattr(sys, 'frozen', False) else __file__
+)), "agent_config.json")
+STOP_PASSCODE = "cybernest2024"  # ← change this to your desired passcode
 # ─────────────────────────────────────────────────────────────────────────────
 
 machine_id = None
 
 
-# ── CONFIG LOAD / SAVE ───────────────────────────────────────────────────────
+# ── HIDE CONSOLE WINDOW ──────────────────────────────────────────────────────
+def hide_console():
+    if sys.platform == "win32":
+        ctypes.windll.user32.ShowWindow(
+            ctypes.windll.kernel32.GetConsoleWindow(), 0
+        )
+
+
+# ── CONFIG ───────────────────────────────────────────────────────────────────
 def load_config():
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, 'r') as f:
@@ -38,29 +51,21 @@ def get_machine_name():
     config = load_config()
     if 'machine_name' in config:
         return config['machine_name']
-
-    # Show a GUI dialog instead of terminal input
     import tkinter as tk
     from tkinter import simpledialog, messagebox
-
     root = tk.Tk()
-    root.withdraw()  # hide the main window
-
+    root.withdraw()
     name = simpledialog.askstring(
         "CyberNest Setup",
-        "Welcome to CyberNest!\n\nEnter a name for this PC:\n(e.g. PC-01, Cashier-PC, Reception)",
+        "Welcome to CyberNest!\n\nEnter a name for this PC:\n(e.g. PC-01, Cashier-PC)",
         initialvalue="PC-01"
     )
-
     if not name or not name.strip():
-        messagebox.showerror("CyberNest", "PC name cannot be empty. Using 'PC-Unknown'.")
         name = "PC-Unknown"
-
     name = name.strip()
     config['machine_name'] = name
     save_config(config)
-
-    messagebox.showinfo("CyberNest", f"PC registered as '{name}'.\nThe agent will now start tracking.")
+    messagebox.showinfo("CyberNest", f"PC registered as '{name}'.\nThe agent will now start.")
     root.destroy()
     return name
 
@@ -75,13 +80,9 @@ def get_mac_address():
 def register_machine(machine_name):
     global machine_id
     config = load_config()
-
-    # Already registered before — use saved ID
     if 'machine_id' in config:
         machine_id = config['machine_id']
-        print(f"[+] Using saved machine ID {machine_id} ({machine_name})")
         return
-
     mac = get_mac_address()
     try:
         res = requests.post(f"{SERVER_URL}/machines/", json={
@@ -100,7 +101,6 @@ def register_machine(machine_name):
         if machine_id:
             config['machine_id'] = machine_id
             save_config(config)
-            print(f"[+] Registered as '{machine_name}' (ID {machine_id})")
     except Exception as e:
         print(f"[!] Could not reach server: {e}")
 
@@ -149,12 +149,11 @@ def send_app_log(app_name, window_title, started_at, ended_at, duration):
             "ended_at": ended_at,
             "duration_seconds": duration
         })
-    except Exception as e:
-        print(f"[!] Failed to send app log: {e}")
+    except:
+        pass
 
 
 def track_windows():
-    print("[*] Window tracking started")
     current_app, current_title = get_active_window()
     session_start = datetime.now(timezone.utc)
     while True:
@@ -167,7 +166,6 @@ def track_windows():
                 send_app_log(current_app, current_title,
                              session_start.isoformat(),
                              ended_at.isoformat(), duration)
-                print(f"  [app] {current_app} | {duration}s")
             current_app, current_title = app, title
             session_start = datetime.now(timezone.utc)
 
@@ -211,7 +209,7 @@ def read_browser_history(browser, db_path):
                 })
         conn.close()
     except Exception as e:
-        print(f"[!] Browser read error ({browser}): {e}")
+        pass
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -230,8 +228,6 @@ def sync_browser_history():
                     requests.post(f"{SERVER_URL}/logs/browser/", json=entry)
                 except:
                     pass
-            if entries:
-                print(f"  [browser] Synced {len(entries)} {browser} URLs")
 
 
 # ── PRINT TRACKING ───────────────────────────────────────────────────────────
@@ -271,8 +267,8 @@ def get_print_jobs():
                     "pages": int(job.get("Pages", 0)),
                     "printed_at": job.get("TimeCreated")
                 })
-    except Exception as e:
-        print(f"[!] Print log error: {e}")
+    except:
+        pass
     return results
 
 
@@ -282,9 +278,8 @@ def enable_print_log():
             "powershell", "-Command",
             "wevtutil sl Microsoft-Windows-PrintService/Operational /e:true"
         ], check=True, stderr=subprocess.DEVNULL)
-        print("[+] Print event log enabled")
-    except Exception as e:
-        print(f"[!] Could not enable print log (run as Admin): {e}")
+    except:
+        pass
 
 
 def sync_print_logs():
@@ -297,16 +292,56 @@ def sync_print_logs():
         for job in jobs:
             try:
                 requests.post(f"{SERVER_URL}/logs/print/", json=job)
-                print(f"  [print] {job['document_name']} | {job['pages']} pages")
             except:
                 pass
 
 
+# ── SYSTEM TRAY (silent, passcode protected) ─────────────────────────────────
+def create_tray_icon():
+    import pystray
+    from PIL import Image, ImageDraw
+
+    # Create a tiny invisible icon (1x1 transparent)
+    image = Image.new('RGBA', (16, 16), (0, 0, 0, 0))
+
+    def on_stop(icon, item):
+        import tkinter as tk
+        from tkinter import simpledialog, messagebox
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        entered = simpledialog.askstring(
+            "CyberNest",
+            "Enter passcode to stop the agent:",
+            show='*',
+            parent=root
+        )
+        if entered == STOP_PASSCODE:
+            messagebox.showinfo("CyberNest", "Agent stopped.")
+            root.destroy()
+            icon.stop()
+            os._exit(0)
+        else:
+            messagebox.showerror("CyberNest", "Incorrect passcode.")
+            root.destroy()
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Stop CyberNest Agent", on_stop)
+    )
+
+    icon = pystray.Icon(
+        "CyberNest Agent",
+        image,
+        "CyberNest Agent",
+        menu
+    )
+    icon.run()
+
+
 # ── MAIN ─────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    import threading
+    hide_console()
 
-    print("=== CyberNest Agent ===")
     machine_name = get_machine_name()
     register_machine(machine_name)
 
@@ -319,9 +354,5 @@ if __name__ == "__main__":
     for t in threads:
         t.start()
 
-    print("[*] All trackers running. Press Ctrl+C to stop.")
-    try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print("\n[*] Agent stopped.")
+    # Run tray icon on main thread (blocks until exit)
+    create_tray_icon()
